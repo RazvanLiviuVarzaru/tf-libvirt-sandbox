@@ -87,15 +87,21 @@ trap 'exit 143' TERM
 # ---- start -------------------------------------------------------------------------
 log "resetting $vm-run.qcow2"
 reset_overlay "$vm"
+old_lease="$(newest_lease "${run}" 2>/dev/null || true)"
 log "starting $run"
 V start "$run" >/dev/null
 V dumpxml "$run" >"$out/domain.xml"
 
 # ---- wait for IP and SSH -------------------------------------------------------------
+# wait for a lease granted (or renewed) by this boot: its expiry is later than
+# that of any lease from earlier boots
 ip=""
 for _ in $(seq 1 90); do
-  ip=$(V domifaddr "$run" --source lease 2>/dev/null | awk '$3 == "ipv4" {split($4, a, "/"); print a[1]; exit}')
-  [[ -n $ip ]] && break
+  lease="$(newest_lease "${run}" 2>/dev/null || true)"
+  if [[ -n "${lease}" && "${lease% *}" > "${old_lease% *}" ]]; then
+    ip="${lease##* }"
+    break
+  fi
   sleep 2
 done
 [[ -n $ip ]] || die "$run got no IP address (virsh console $run)"
