@@ -1,0 +1,48 @@
+#cloud-config
+# Rendered by Terraform (templatefile): the hostname and ssh_key placeholders are filled in.
+hostname: ${hostname}
+
+ssh_pwauth: false
+disable_root: true
+
+# no "default" entry: the distro's default user (debian, rocky, ...) is not created
+users:
+  - name: sandbox
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - "${ssh_key}"
+
+# full upgrade at preparation, so every run starts from an up-to-date system
+package_update: true
+package_upgrade: true
+
+runcmd:
+  # Common tools for jobs: git for jobs/example/git-script.sh, plus what scripts often
+  # expect (jq, wget, which, file, gpg, repoquery).
+  # Per package manager, because names differ (e.g. "which" doesn't exist on Debian).
+  - |
+    set -x
+    if command -v apt-get >/dev/null; then
+      export DEBIAN_FRONTEND=noninteractive
+      # background apt jobs would grab the apt lock in the middle of a test
+      for u in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service; do
+        systemctl disable --now "$u" 2>/dev/null || true
+      done
+      apt-get purge -y unattended-upgrades update-notifier-common || true
+      apt-get install -y git jq wget curl file gnupg sudo
+    elif command -v dnf >/dev/null; then
+      dnf install -y git jq wget curl which file dnf-utils sudo
+    elif command -v yum >/dev/null; then
+      yum install -y git jq wget curl which file yum-utils sudo
+    fi
+    for c in git jq wget which file sudo; do command -v "$c" >/dev/null || echo "MISSING: $c"; done
+  # Preparation is done: runs boot this disk without the seed ISO, so keep
+  # cloud-init from starting over there.
+  - touch /etc/cloud/cloud-init.disabled
+
+power_state:
+  mode: poweroff
+  timeout: 30
+  condition: true
